@@ -1,0 +1,1 @@
+{"_captured_at":"2026-12-01T16:50:28Z","status":"ok","exit_code":0,"log_contains":["NOTE: The MILP solver is called.","NOTE: Optimal within Relative Gap.","NOTE: Objective = 279354.36.","NOTE: The data set PROJ.PRODUCTION has 72 observations and 4 variables."],"log_does_not_contain":["ERROR:","[JENNER-ERROR"],"diagnostics":{"parse_warnings":[],"runtime_warnings":[]}}

@@ -1,0 +1,1 @@
+{"bundle":"t001_team1proj_optmodel","source_file":"Team1Proj.sas","source_blob_sha":"1042b0d7ca0dd5980b09b1ed86a03c266311c934","source_commit":"ebd1e710abef264b34493aab383fff88ca351eea","notes":"Team1Proj.sas (PROC OPTMODEL brewery production/distribution MILP) copied byte-identical; autoexec.sas re-creates the six Data/*.sas7bdat tables as inline datalines in library proj."}
