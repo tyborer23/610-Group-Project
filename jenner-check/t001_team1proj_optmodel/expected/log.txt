@@ -1,0 +1,316 @@
+1          /* The repo's .sas7bdat inputs (beer_ingredients, beer_products, routes, demand,
+2             pricing, inventory) are re-created here row for row, so the bundle needs no data files. */
+3          /* the cap-free run below reads all 385 demand rows; capping at obs=100 would make the model infeasible */
+4          options obs=max;
+NOTE: Option OBS changed to MAX.
+5          libname proj ".";
+NOTE: Library PROJ assigned path=..
+6
+7          data proj.beer_ingredients;
+8          length Raw_Material $22 UOM $3;
+9          input Raw_Material :$22. Availability Unit_Cost UOM :$3.;
+10         datalines;
+21         ;
+22         run;
+NOTE: DATA PROJ.BEER_INGREDIENTS
+
+NOTE: Processing inline DATALINES (10 lines)
+
+NOTE: The data set PROJ.BEER_INGREDIENTS has 10 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+23         data proj.routes;
+24          length Name $40 Code $4 Route 8;
+25          infile datalines dsd dlm='|';
+26          input Name :$40. Code :$4. Route;
+27         datalines;
+45         ;
+46         run;
+NOTE: DATA PROJ.ROUTES
+
+NOTE: Processing inline DATALINES (17 lines)
+
+NOTE: The data set PROJ.ROUTES has 17 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+47
+48         data proj.pricing;
+49         length Product $13;
+50         input Product :$13. Selling_Price Break_Even_Price;
+51         datalines;
+58         ;
+59         run;
+NOTE: DATA PROJ.PRICING
+
+NOTE: Processing inline DATALINES (6 lines)
+
+NOTE: The data set PROJ.PRICING has 6 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+60         data proj.inventory;
+61         length Product $13;
+62         input Product :$13. Initial_Inventory;
+63         datalines;
+70         ;
+71         run;
+NOTE: DATA PROJ.INVENTORY
+
+NOTE: Processing inline DATALINES (6 lines)
+
+NOTE: The data set PROJ.INVENTORY has 6 observations and 2 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+72         data proj.beer_products;
+73         length Libation $13;
+74         input Libation :$13. American_2_Row_Grain American_6_Row_Grain American_Crystal_Grain German_Vienna_Grain Flaked_Barley Light_Dry_Malt_Extract Hallertauer_Hops Kent_Goldings_Hops Tettnanger_Hops Brewing_Labor Demand;
+75         datalines;
+82         ;
+83         run;
+NOTE: DATA PROJ.BEER_PRODUCTS
+
+NOTE: Processing inline DATALINES (6 lines)
+
+NOTE: The data set PROJ.BEER_PRODUCTS has 6 observations and 12 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+84         data proj.demand;
+85         length Customer $4 Product $13;
+86         input Customer :$4. Product :$13. Month Kegs;
+87         datalines;
+473        ;
+474        run;
+NOTE: DATA PROJ.DEMAND
+
+NOTE: Processing inline DATALINES (385 lines)
+
+NOTE: The data set PROJ.DEMAND has 385 observations and 4 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+475
+476        %let beer_price = 3;
+477        %let pints_per_batch = 4350;
+478        %let fixed_cost = 7500;
+479        %let price_per_keg = 435;
+480        %let employee_cost = 15;
+481        %let overtime_labor = 27;
+482        %let time_per_keg = 3;
+483        %let time_per_stop = 5;
+484
+485        proc optmodel;
+486           /* declare sets and parameters */
+487           set <str> PRODUCTS, RESOURCES, CUSTOMERS;
+488           set <num> MONTHS = 1..6;
+489           set <str> DISTANTCUST = CUSTOMERS diff /OSPB/;
+490           set <num> FORTNIGHT = 1..2;
+491           set <num> ROUTES = 1..4;
+492
+493
+494           num cost {RESOURCES}, availability {RESOURCES};
+495           num selling_price {PRODUCTS};
+496           num break_even_price {PRODUCTS};
+497           num required {PRODUCTS, RESOURCES} init 0;
+498           num kegs {CUSTOMERS, PRODUCTS, MONTHS} init 0;
+499           num route {CUSTOMERS};
+500           num init_inventory {PRODUCTS};
+501           num stops {Routes} = [6 5 3 2];
+502           num transit_time {Routes} = [85 49 72 54];
+503
+504           print stops;
+505           print transit_time;
+506
+507           /* read data from SAS data sets */
+508           read data proj.beer_ingredients into RESOURCES=[Raw_Material]
+509             cost=Unit_Cost availability;
+510
+511           read data proj.beer_products nomiss into PRODUCTS=[Libation]
+512             {r in RESOURCES} <required[Libation,r]=col(r)>;
+513
+514           read data proj.routes into CUSTOMERS = [Code] Route;
+515
+516           read data proj.demand into [Customer Product Month] kegs;
+517
+518           read data proj.pricing into [Product] selling_price break_even_price;
+519
+520           read data proj.inventory into [Product] init_inventory = initial_inventory;
+521
+522           /* print parameter arrays */
+523           print cost availability;
+524           print required;
+525           print kegs;
+526           print route;
+527           print selling_price;
+528           print break_even_price;
+529           print init_inventory;
+530
+531
+532           /* declare variables */
+533           var NumInv {PRODUCTS, MONTHS} >= 0;
+534           var NumProd {PRODUCTS} >= 0;
+535
+536          /* declare decision variables*/
+537           var production {PRODUCTS, MONTHS, FORTNIGHT} >=0 integer;
+538
+539           var pub_deliveries {PRODUCTS, MONTHS, FORTNIGHT} >=0 integer;
+540
+541           var volume_deliveries {PRODUCTS, MONTHS, DISTANTCUST} >=0 integer;
+542
+543           var overtime >=0;
+544
+545           impvar BegInv {p in PRODUCTS, m in MONTHS} = if m = 1 then
+546            init_inventory [p] -
+547              SUM{d in DISTANTCUST: route[d] in 1..2} volume_deliveries [p,1,d]
+548           else
+549              production [p,m-1,2] * 30 + NumINV[p,m-1] -
+550              SUM{d in DISTANTCUST: route[d] in 1..2} volume_deliveries [p,m,d];
+551
+552           impvar midInv {p in PRODUCTS, m in MONTHS} = if m = 1 then
+553            init_inventory [p] -
+554              SUM{d in DISTANTCUST: route[d] in 1..2} volume_deliveries [p,1,d] - pub_deliveries [p,1,1]
+555           else
+556              production [p,m-1,2] * 30 + NumINV[p,m-1] -
+557              SUM{d in DISTANTCUST: route[d] in 1..2} volume_deliveries [p,m,d] - pub_deliveries [p,m,1];
+558
+559           impvar PostInv {p in PRODUCTS, m in MONTHS} = if m = 1 then
+560            init_inventory [p] + (production [p,1,1] * 30) -
+561              SUM{d in DISTANTCUST} volume_deliveries [p,1,d] - pub_deliveries [p,1,1]
+562           else
+563              production [p,m-1,2] * 30 + NumINV[p,m-1] + (production [p,m,1] * 30)-
+564              SUM{d in DISTANTCUST} volume_deliveries [p,m,d] - pub_deliveries [p,m,1];
+565
+566             /*Calculate Costs*/
+567             /*Amount of Resources Used Cost*/
+568           impvar AmountUsed {r in RESOURCES} =
+569             sum {p in PRODUCTS, m in MONTHS, f in FORTNIGHT} production[p,m,f] * required[p,r];
+570
+571             /*Batch Costs*/
+572           impvar BatchCost =
+573             &fixed_cost * sum {p in PRODUCTS, m in MONTHS, f in FORTNIGHT} production[p,m,f];
+574
+575             /*Driving Cost*/
+576           impvar RentalCost = 300 * 6 * 2;
+577
+578             /*Delivery Time*/
+579           impvar Delivery {m in MONTHS, f in FORTNIGHT} = 120 + if  f = 1 then
+580            (stops[1] + stops[2]) * &time_per_stop + transit_time[1] + transit_time[2] +
+581            (SUM{d in DISTANTCUST, p in PRODUCTS: route[d] in 1..2} volume_deliveries [p,m,d]) * &time_per_keg
+582            else
+583            (stops[3] + stops[4]) * &time_per_stop + transit_time[3] + transit_time[4] +
+584            (SUM{d in DISTANTCUST, p in PRODUCTS: route[d] in 3..4} volume_deliveries [p,m,d]) * &time_per_keg;
+585
+586           impvar ProdCost = BatchCost +
+587             sum {r in RESOURCES} cost[r] * AmountUsed[r] + overtime * (&overtime_labor - cost["Brewing_Labor"]);
+588
+589           impvar Revenue = SUM {p in PRODUCTS, m in MONTHS, f in FORTNIGHT} pub_deliveries[p,m,f] * &price_per_keg
+590              + SUM{p in PRODUCTS, m in MONTHS, d in DISTANTCUST} volume_deliveries[p,m,d] * selling_price[p];
+591
+592              impvar Future_Revenue = SUM{p in PRODUCTS} (numInv[p,6] + production[p,6,2] * 30) * break_even_price[p];
+593
+594           /*Driver Labor*/
+595           impvar Driver_Labor = sum{m in MONTHS, f in FORTNIGHT} (Delivery[m,f]/60) * &employee_cost;
+596
+597              /*Total Cost*/
+598           impvar Total_Cost = ProdCost + Driver_Labor + RentalCost;
+599
+600           /* declare contraints */
+601           con Beginning_balance {p in PRODUCTS}:
+602              init_inventory [p] + (production [p,1,1]) * 30 =
+603              NumINV[p,1] + SUM{d in DISTANTCUST} volume_deliveries [p,1,d] + pub_deliveries [p,1,1] + pub_deliveries [p,1,2];
+604
+605           con Inventory_balance {p in PRODUCTS, m in MONTHS diff /1/}:
+606              (production [p,m-1,2] + production [p,m,1]) * 30 + NumINV[p,m-1] =
+607              NumINV[p,m] + SUM{d in DISTANTCUST} volume_deliveries [p,m,d] + pub_deliveries [p,m,1] + pub_deliveries [p,m,2];
+608
+609           con prod_con {m in MONTHS, f in FORTNIGHT}: SUM {p in PRODUCTS} production [p,m,f] <= 5;
+610
+611           con prod_con2 {p in PRODUCTS} : SUM {m in MONTHS, f in FORTNIGHT} production [p,m,f] >= 3;
+612
+613           con Demand_con {p in PRODUCTS, m in MONTHS, d in DISTANTCUST}:
+614           volume_deliveries[p,m,d] <= kegs[d,p,m];
+615
+616           con Demand_con3 {p in PRODUCTS, m in MONTHS, f in FORTNIGHT}:
+617           pub_deliveries[p,m,f] <= ceil(0.5 * kegs['OSPB',p,m]);
+618
+619           con TruckCapacity {r in ROUTES, m in MONTHS}:
+620           SUM{p in PRODUCTS, d in DISTANTCUST:route[d] = r}volume_deliveries [p,m,d] <= 29;
+621
+622           /* !!!Constraint for 95% of demand must be met!!!*/
+623
+624           con Demand_con2 {m in MONTHS}:
+625           SUM{p in PRODUCTS, d in DISTANTCUST}volume_deliveries[p,m,d] >= 0.95 * SUM{p in PRODUCTS, d in DISTANTCUST}kegs[d,p,m];
+626
+627           /*!!!Constraint for cold storage 240 kegs at beginning of month!!!*/
+628
+629           con StorageCapacity {m in MONTHS}:
+630            SUM{p in PRODUCTS}BegInv[p,m] <= 240;
+631
+632           con StorageCapacity2 {m in MONTHS}:
+633            SUM{p in PRODUCTS}PostInv[p,m] <= 240;
+634
+635           con StorageCapacity3 {m in MONTHS, p in PRODUCTS}:
+636            MidInv[p,m] >= 0;
+637
+638
+639           /*For Overtime*/
+640           con Usage {r in RESOURCES}:
+641             AmountUsed[r] <= availability[r]
+642                + if (r='Brewing_Labor') then overtime else 0;
+643
+644           con OvertimeLimit: overtime <= 210;
+645
+646                /*add constraint for no more than 210 OT hours*/
+647
+648              /* declare objective */
+649           max TotalProfit = Revenue + Future_Revenue - Total_Cost;
+650
+651           solve with milp / relobjgap = 0.05;
+652
+653           for {p in PRODUCTS, m in MONTHS, f in FORTNIGHT}
+654           production [p,m,f] = round(production [p,m,f]);
+655
+656           print Delivery;
+657           print production;
+658
+659
+660           create data proj.production from [Product Month Fortnight] Batches=production;
+661           create data proj.pub_deliveries from [Product Month Fortnight] Kegs=pub_deliveries;
+662           create data proj.volume_deliveries from [Product Month Customer] Kegs=volume_deliveries;
+663
+664
+665           print NumINV;
+666           print BegInv;
+667           print MidInv;
+668           print PostInv;
+669           print overtime;
+670
+671
+672           quit;
+NOTE: PROC OPTMODEL 
+
+NOTE: There were 10 observations read from the data set PROJ.BEER_INGREDIENTS.
+NOTE: There were 6 observations read from the data set PROJ.BEER_PRODUCTS.
+NOTE: There were 17 observations read from the data set PROJ.ROUTES.
+NOTE: There were 385 observations read from the data set PROJ.DEMAND.
+NOTE: There were 6 observations read from the data set PROJ.PRICING.
+NOTE: There were 6 observations read from the data set PROJ.INVENTORY.
+NOTE: The problem has 763 variables (0 free, 0 fixed).
+NOTE: The problem has 0 binary and 720 integer variables.
+NOTE: The problem has 791 linear constraints (707 LE, 36 EQ, 48 GE, 0 range).
+NOTE: The problem has 4910 linear constraint coefficients.
+NOTE: The MILP solver is called.
+          Node   Active   Sols    BestInteger      BestBound      Gap    Time
+             0        1      0              .        2397592        .       0
+             0        1      0              .         280256        .       0
+             0        1      1         257627         280146    8.04%       0
+             0        1      2         279354         280111    0.27%       0
+             1        0      2         279354         280111    0.27%       0
+NOTE: Optimal within Relative Gap.
+NOTE: Objective = 279354.36.
+NOTE: The data set PROJ.PRODUCTION has 72 observations and 4 variables.
+NOTE: The data set PROJ.PUB_DELIVERIES has 72 observations and 4 variables.
+NOTE: The data set PROJ.VOLUME_DELIVERIES has 576 observations and 4 variables.
